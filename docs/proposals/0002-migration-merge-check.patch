@@ -1,0 +1,157 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 0774c6b..0f0c450 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -31,6 +31,15 @@ jobs:
+       - run: pnpm install --frozen-lockfile
+       - name: lint, rules, typecheck, test, build
+         run: pnpm check
++      - name: migrations match tables.ts
++        run: |
++          pnpm --filter api db:generate
++          changed=$(git status --porcelain -- ':(glob)apps/*/migrations/**')
++          if [ -n "$changed" ]; then
++            echo "$changed"
++            echo "::error::src/db/tables.ts and the migrations disagree. Run pnpm --filter api db:generate and commit what it writes; after a merge, delete your migration first."
++            exit 1
++          fi
+       - name: known vulnerable dependencies
+         run: pnpm audit --audit-level high
+       - name: secrets in history
+diff --git a/AGENTS.md b/AGENTS.md
+index af81ef6..2bb318b 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -35,6 +35,7 @@ Rules for every executor in this repo: Claude Code, Cursor, any other model, and
+ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+ | A screen, a route, an endpoint   | Write it in the existing app, following Structure                                                                                                                                   | Review the PR                                                                                                              |
+ | A table or a column              | Change `src/db/tables.ts`, run `pnpm --filter api db:generate`, commit the new `.sql` and the journal                                                                               | Review the PR                                                                                                              |
++| A migration that conflicts       | Delete your migration (its `.sql`, its snapshot, its journal entry), merge main, run `pnpm --filter api db:generate` again. Never keep both sides of a journal conflict              | Review the PR                                                                                                              |
+ | Removing a table or a column     | Stop reading it first, in its own PR; then write the removing migration                                                                                                             | List the migration's path in `stack.json` `destructiveMigrations`                                                          |
+ | A background job                 | `pnpm --filter api add pg-boss`; start it with the `postgres://` `DATABASE_URL`. In dev and tests, serve PGlite over the wire with pglite-socket, as `src/db/postgres.test.ts` does | Review the PR                                                                                                              |
+ | A package from `stack.json`      | `pnpm --filter <app> add <package>`                                                                                                                                                 | Nothing                                                                                                                    |
+@@ -77,6 +78,7 @@ Each rule an agent broke more than once, and what now stops the next one. Add a
+ | Only `src/api.ts` or `src/api/` uses the network, and parses                       | (keel review) `window.fetch`, a cast instead of a parse                  | Biome `noRestrictedGlobals`, `scripts/rules-check.mjs`                        |
+ | Request bodies are parsed with the shared schema                                   | (keel review) `values(await c.req.json())`                               | `scripts/rules-check.mjs`                                                     |
+ | Migrations only add, and an existing one is never edited                           | (keel review) `DROP "title"`, `UPDATE`, an edited `0000_init.sql`        | `scripts/rules-check.mjs` (reads the SQL statements)                          |
++| Migrations from two branches are regenerated, not merged                           | (ticket 0002) a merged migration generated earlier was silently skipped  | `scripts/rules-check.mjs` (journal order), CI `db:generate` step              |
+ | The production database path is tested                                             | (keel review) a broken `postgres://` branch passed every check           | `apps/api/src/db/postgres.test.ts`                                            |
+ | Overrides and patched versions are a person's call, with a reason                  | (keel review) an advisory with no upstream fix                           | `stack.json` `overrides`, `scripts/stack-check.mjs`                           |
+ | Required skills stay in the repo                                                   |                                                                          | `scripts/rules-check.mjs`                                                     |
+diff --git a/scripts/rules-check.mjs b/scripts/rules-check.mjs
+index bf6ffb2..ab3d1eb 100644
+--- a/scripts/rules-check.mjs
++++ b/scripts/rules-check.mjs
+@@ -129,6 +129,37 @@ const migrationDirs = (root) =>
+         .filter((dir) => existsSync(join(root, dir)))
+     : [];
+ 
++const MERGED =
++  "Two branches each added a migration. Delete yours (its .sql, snapshot and journal entry), merge main, and run pnpm --filter api db:generate again.";
++
++// The drizzle migrator skips a migration whose `when` is not later than the newest one a database already ran.
++function checkJournal(root, dir) {
++  const journal = `${dir}/meta/_journal.json`;
++  const sql = readdirSync(join(root, dir))
++    .filter((n) => n.endsWith(".sql"))
++    .map((n) => n.slice(0, -4));
++  if (!existsSync(join(root, journal)))
++    return sql.length ? [`${journal}: missing, but ${dir} has migrations. Run pnpm --filter api db:generate.`] : [];
++  const entries = JSON.parse(readFileSync(join(root, journal), "utf8")).entries ?? [];
++  const errors = [];
++  const prefixes = new Set();
++  entries.forEach((e, i) => {
++    if (e.idx !== i) errors.push(`${journal}: entry ${e.tag} has idx ${e.idx} at position ${i}. ${MERGED}`);
++    const prefix = e.tag.split("_")[0];
++    if (prefixes.has(prefix)) errors.push(`${journal}: two migrations are numbered ${prefix}. ${MERGED}`);
++    prefixes.add(prefix);
++    if (i > 0 && !(e.when > entries[i - 1].when))
++      errors.push(
++        `${journal}: ${e.tag} was generated before ${entries[i - 1].tag}, so databases that ran the later one skip it. ${MERGED}`,
++      );
++    if (!sql.includes(e.tag)) errors.push(`${journal}: entry ${e.tag} has no ${dir}/${e.tag}.sql.`);
++  });
++  for (const tag of sql)
++    if (!entries.some((e) => e.tag === tag))
++      errors.push(`${dir}/${tag}.sql: not in ${journal}, so it never runs. Create migrations with db:generate.`);
++  return errors;
++}
++
+ function checkMigrations(root, stack, base) {
+   const errors = [];
+   const allowed = new Set(stack.destructiveMigrations ?? []);
+@@ -142,6 +173,7 @@ function checkMigrations(root, stack, base) {
+           `${rel}: ${op} removes or rewrites data. Migrations only add; a person lists a planned removal by path in stack.json "destructiveMigrations".`,
+         );
+     }
++  for (const dir of dirs) errors.push(...checkJournal(root, dir));
+ 
+   const start = branchStart(root, base);
+   if (!start || dirs.length === 0) return errors;
+diff --git a/scripts/rules-check.test.mjs b/scripts/rules-check.test.mjs
+index f42c264..4bf8739 100644
+--- a/scripts/rules-check.test.mjs
++++ b/scripts/rules-check.test.mjs
+@@ -74,7 +74,14 @@ test("destructive migrations are refused unless a person listed them by path", (
+     assert.match(errorsFor({ "apps/api/migrations/0001_x.sql": sql }), /Migrations only add/, sql);
+   assert.match(errorsFor({ "apps/admin/migrations/0001_x.sql": 'DROP TABLE "old";' }), /Migrations only add/);
+   const listed = { destructiveMigrations: ["apps/api/migrations/0001_x.sql"] };
+-  assert.equal(errorsFor({ "apps/api/migrations/0001_x.sql": 'DROP TABLE "old";' }, listed), "");
++  const journal = JSON.stringify({ entries: [{ idx: 0, tag: "0001_x", when: 1 }] });
++  assert.equal(
++    errorsFor(
++      { "apps/api/migrations/0001_x.sql": 'DROP TABLE "old";', "apps/api/migrations/meta/_journal.json": journal },
++      listed,
++    ),
++    "",
++  );
+ });
+ 
+ test("the migration check reads statements, not words", () => {
+@@ -108,7 +115,7 @@ test("the migration check reads statements, not words", () => {
+ });
+ 
+ function migrationRepo() {
+-  const journal = (tags) => JSON.stringify({ entries: tags.map((tag, idx) => ({ idx, tag })) });
++  const journal = (tags) => JSON.stringify({ entries: tags.map((tag, idx) => ({ idx, tag, when: 1000 + idx })) });
+   const root = fixture({
+     "apps/api/migrations/0000_init.sql": 'CREATE TABLE "items" ();',
+     "apps/api/migrations/meta/_journal.json": journal(["0000_init"]),
+@@ -159,6 +166,37 @@ test("a base that is not a commit here, as on a first push, does not crash the c
+   assert.equal(migrationErrors(root, "no-such-ref"), "");
+ });
+ 
++test("two branches' migrations merged into one journal are refused, in either order", () => {
++  const entry = (idx, tag, when) => ({ idx, tag, when });
++  const merged = (entries) => {
++    const { root } = migrationRepo();
++    for (const e of entries) writeFileSync(join(root, `apps/api/migrations/${e.tag}.sql`), "CREATE TABLE x ();");
++    writeFileSync(join(root, "apps/api/migrations/meta/_journal.json"), JSON.stringify({ entries }));
++    return migrationErrors(root, "main");
++  };
++  const init = entry(0, "0000_init", 1000);
++  // Same number from both branches, the later-generated one first: the earlier one would be skipped.
++  const sameNumber = merged([init, entry(1, "0001_tags", 3000), entry(2, "0001_price", 2000)]);
++  assert.match(sameNumber, /two migrations are numbered 0001/);
++  assert.match(sameNumber, /0001_price was generated before 0001_tags, so databases that ran the later one skip it/);
++  // Renumbered by hand, but still out of time order.
++  assert.match(
++    merged([init, entry(1, "0001_tags", 3000), entry(2, "0002_price", 2000)]),
++    /0002_price was generated before 0001_tags/,
++  );
++  assert.match(merged([init, entry(2, "0001_tags", 3000)]), /entry 0001_tags has idx 2 at position 1/);
++});
++
++test("a migration file and its journal entry come together", () => {
++  const { root, journal } = migrationRepo();
++  writeFileSync(join(root, "apps/api/migrations/0001_handmade.sql"), "CREATE TABLE x ();");
++  assert.match(migrationErrors(root, "main"), /0001_handmade\.sql: not in .*_journal\.json, so it never runs/);
++
++  const again = migrationRepo();
++  writeFileSync(join(again.root, "apps/api/migrations/meta/_journal.json"), journal(["0000_init", "0001_lost"]));
++  assert.match(migrationErrors(again.root, "main"), /entry 0001_lost has no apps\/api\/migrations\/0001_lost\.sql/);
++});
++
+ test("code problems are reported as path:line, in every app and package", () => {
+   const errors = errorsFor({
+     "apps/worker/src/x.ts": 'export const a = 1;\nimport pg from "pg";',
