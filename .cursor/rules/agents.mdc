@@ -1,0 +1,7 @@
+---
+description: Project rules for every executor
+alwaysApply: true
+---
+
+Read and follow `AGENTS.md` and `PRODUCT.md` at the repo root before any change.
+The hooks in `.claude/settings.json` do not run here; CI runs the same checks, so run `pnpm check` before you report done.

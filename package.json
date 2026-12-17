@@ -1,0 +1,25 @@
+{
+  "name": "keel",
+  "description": "A starter for web products and client sites built mostly by AI agents, with its rules enforced as failing checks.",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "lint": "biome check . && node scripts/stack-check.mjs && node scripts/rules-check.mjs",
+    "format": "biome check --write .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "node --test scripts/*.test.mjs && pnpm -r test",
+    "build": "pnpm -r build",
+    "e2e": "pnpm --filter web e2e",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "oxc-parser": "^0.163.0"
+  }
+}

@@ -1,0 +1,21 @@
+/.github/                @wade790720
+**/.claude/*.json        @wade790720
+/.claude/hooks/          @wade790720
+/.cursor/                @wade790720
+/scripts/                @wade790720
+/stack.json              @wade790720
+/pnpm-workspace.yaml     @wade790720
+/.npmrc                  @wade790720
+/.nvmrc                  @wade790720
+/AGENTS.md               @wade790720
+/CLAUDE.md               @wade790720
+biome.json               @wade790720
+biome.jsonc              @wade790720
+tsconfig*.json           @wade790720
+vite.config.*            @wade790720
+vitest.config.*          @wade790720
+vitest.workspace.*       @wade790720
+playwright.config.*      @wade790720
+
+/apps/api/migrations/    @wade790720
+/packages/schema/        @wade790720
