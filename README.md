@@ -1,5 +1,13 @@
 # keel
 
+[![ci](https://github.com/wade790720/keel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wade790720/keel/actions/workflows/ci.yml)
+[![node](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fwade790720%2Fkeel%2Fmain%2Fpackage.json&query=%24.engines.node&label=node)](package.json)
+[![package manager](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fwade790720%2Fkeel%2Fmain%2Fpackage.json&query=%24.packageManager&label=package%20manager)](package.json)
+[![typescript](https://img.shields.io/github/package-json/dependency-version/wade790720/keel/dev/typescript?filename=apps%2Fapi%2Fpackage.json)](apps/api/package.json)
+[![react](https://img.shields.io/github/package-json/dependency-version/wade790720/keel/react?filename=apps%2Fweb%2Fpackage.json)](apps/web/package.json)
+[![hono](https://img.shields.io/github/package-json/dependency-version/wade790720/keel/hono?filename=apps%2Fapi%2Fpackage.json)](apps/api/package.json)
+[![drizzle-orm](https://img.shields.io/github/package-json/dependency-version/wade790720/keel/drizzle-orm?filename=apps%2Fapi%2Fpackage.json)](apps/api/package.json)
+
 A starter for web products and client sites built mostly by AI agents, with its rules enforced as failing checks.
 
 keel is the first commit of a new project: a pnpm workspace with a React web app, a Hono API, a shared Zod contract and Postgres through Drizzle, already wired to lint, type-check, test, build and run end-to-end in CI. Copy it, run `pnpm install` and `pnpm check`, and start writing the product the same day.
