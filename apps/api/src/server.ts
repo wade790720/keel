@@ -1,10 +1,11 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app";
 import { openDb } from "./db/client";
+import { readEnv } from "./env";
 
-const port = Number(process.env.API_PORT ?? 3310);
-const db = await openDb(process.env.DATABASE_URL || ".data/pglite");
+const env = readEnv(process.env);
+const db = await openDb(env.DATABASE_URL);
 
-serve({ fetch: createApp(db).fetch, port }, (info) => {
+serve({ fetch: createApp(db).fetch, port: env.API_PORT }, (info) => {
   console.log(`api listening on http://localhost:${info.port}`);
 });
